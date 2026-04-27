@@ -322,26 +322,35 @@ else:
 
 if len(df) > 0:
 
-    st.subheader(
-        "📈 Monatsübersicht"
+    st.subheader("📈 Monatsübersicht")
+
+    # Datum sicher konvertieren
+    df["Datum"] = pd.to_datetime(
+        df["Datum"],
+        errors="coerce"
     )
 
-    df["Monat"] = (
-        df["Datum"]
-        .dt.to_period("M")
-        .astype(str)
+    # ungültige Datumswerte entfernen
+    df = df.dropna(
+        subset=["Datum"]
     )
 
-    monatssummen = (
-        df.groupby(
-            "Monat"
-        )["Betrag"]
-        .sum()
-    )
+    if len(df) > 0:
 
-    st.bar_chart(
-        monatssummen
-    )
+        df["Monat"] = (
+            df["Datum"]
+            .dt.to_period("M")
+            .astype(str)
+        )
+
+        monatssummen = (
+            df.groupby("Monat")["Betrag"]
+            .sum()
+        )
+
+        st.bar_chart(
+            monatssummen
+        )
 
 
 # ==================================================
