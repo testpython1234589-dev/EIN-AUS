@@ -4,37 +4,72 @@ import requests
 from io import StringIO
 from datetime import datetime
 
-# ==========================================
-# Secrets aus Streamlit Cloud
-# ==========================================
+
+# ==================================================
+# Streamlit Cloud Secrets
+# ==================================================
 
 NEXTCLOUD_URL = st.secrets["NEXTCLOUD_URL"]
 USERNAME = st.secrets["USERNAME"]
 PASSWORD = st.secrets["PASSWORD"]
 
 
-# ==========================================
+# ==================================================
+# Requests Session
+# ==================================================
+
+session = requests.Session()
+session.auth = (USERNAME, PASSWORD)
+
+
+# ==================================================
 # Nextcloud CSV laden
-# ==========================================
+# ==================================================
 
 def load_data():
 
     try:
-        r = requests.get(
+        r = session.get(
             NEXTCLOUD_URL,
-            auth=(USERNAME, PASSWORD),
             timeout=15
         )
 
+        # Datei vorhanden
         if r.status_code == 200 and r.text.strip():
 
             df = pd.read_csv(
                 StringIO(r.text)
             )
 
+            # Datentypen bereinigen
+            df["Datum"] = pd.to_datetime(
+                df["Datum"],
+                errors="coerce"
+            )
+
+            df["Betrag"] = pd.to_numeric(
+                df["Betrag"],
+                errors="coerce"
+            ).fillna(0)
+
             return df
 
+        # Datei noch nicht vorhanden
+        elif r.status_code == 404:
+            return pd.DataFrame(
+                columns=[
+                    "Datum",
+                    "Betrag",
+                    "Kategorie"
+                ]
+            )
+
         else:
+
+            st.warning(
+                f"HTTP {r.status_code}"
+            )
+
             return pd.DataFrame(
                 columns=[
                     "Datum",
@@ -58,9 +93,9 @@ def load_data():
         )
 
 
-# ==========================================
-# Speichern nach Nextcloud
-# ==========================================
+# ==================================================
+# Daten speichern nach Nextcloud
+# ==================================================
 
 def save_data(df):
 
@@ -70,12 +105,11 @@ def save_data(df):
             index=False
         )
 
-        r = requests.put(
+        r = session.put(
             NEXTCLOUD_URL,
             data=csv_data.encode("utf-8"),
-            auth=(USERNAME, PASSWORD),
             headers={
-                "Content-Type": "text/csv"
+                "Content-Type":"text/csv"
             },
             timeout=20
         )
@@ -103,15 +137,15 @@ def save_data(df):
     except Exception as e:
 
         st.error(
-            f"Exception: {e}"
+            f"Speicherfehler: {e}"
         )
 
         return False
 
 
-# ==========================================
-# App Layout
-# ==========================================
+# ==================================================
+# Streamlit Setup
+# ==================================================
 
 st.set_page_config(
     page_title="Finanz Tracker",
@@ -123,13 +157,16 @@ st.title(
 )
 
 
+# ==================================================
 # Daten laden
+# ==================================================
+
 df = load_data()
 
 
-# ==========================================
-# Summe
-# ==========================================
+# ==================================================
+# Gesamtbetrag
+# ==================================================
 
 if len(df) > 0:
     total = df["Betrag"].sum()
@@ -137,7 +174,10 @@ else:
     total = 0
 
 
-st.subheader("Gesamtübersicht")
+st.subheader(
+    "Gesamtübersicht"
+)
+
 
 if total > 0:
 
@@ -149,6 +189,7 @@ if total > 0:
         """,
         unsafe_allow_html=True
     )
+
 
 elif total < 0:
 
@@ -171,13 +212,14 @@ else:
     )
 
 
-# ==========================================
+# ==================================================
 # Eingabebereich
-# ==========================================
+# ==================================================
 
 st.subheader(
     "➕ Neuer Eintrag"
 )
+
 
 betrag = st.number_input(
     "Betrag (+ Einnahme / - Ausgabe)",
@@ -185,10 +227,12 @@ betrag = st.number_input(
     step=1.0
 )
 
+
 kategorie = st.text_input(
     "Kategorie",
     value=""
 )
+
 
 datum = st.date_input(
     "Datum",
@@ -200,13 +244,29 @@ if st.button(
     "💾 Speichern"
 ):
 
+    if betrag == 0:
+        st.warning(
+            "Betrag darf nicht 0 sein."
+        )
+        st.stop()
+
+
     neuer_eintrag = pd.DataFrame(
         {
-            "Datum":[datum],
-            "Betrag":[betrag],
-            "Kategorie":[kategorie]
+            "Datum":[
+                pd.to_datetime(datum)
+            ],
+
+            "Betrag":[
+                float(betrag)
+            ],
+
+            "Kategorie":[
+                kategorie
+            ]
         }
     )
+
 
     df = pd.concat(
         [
@@ -223,16 +283,21 @@ if st.button(
             "Eintrag gespeichert."
         )
 
-        st.rerun()
+        try:
+            st.rerun()
+        except:
+            st.experimental_rerun()
 
 
-# ==========================================
+
+# ==================================================
 # Tabelle
-# ==========================================
+# ==================================================
 
 st.subheader(
     "📋 Einträge"
 )
+
 
 if len(df) > 0:
 
@@ -247,46 +312,77 @@ if len(df) > 0:
 else:
 
     st.info(
-        "Noch keine Einträge."
+        "Noch keine Einträge vorhanden."
     )
 
 
-# ==========================================
-# Debug Verbindung
-# ==========================================
+# ==================================================
+# Monatsübersicht
+# ==================================================
+
+if len(df) > 0:
+
+    st.subheader(
+        "📈 Monatsübersicht"
+    )
+
+    df["Monat"] = (
+        df["Datum"]
+        .dt.to_period("M")
+        .astype(str)
+    )
+
+    monatssummen = (
+        df.groupby(
+            "Monat"
+        )["Betrag"]
+        .sum()
+    )
+
+    st.bar_chart(
+        monatssummen
+    )
+
+
+# ==================================================
+# Debug / Verbindungstest
+# ==================================================
 
 with st.expander(
-    "🔧 Verbindung testen"
+    "🔧 Nextcloud Verbindung testen"
 ):
 
     if st.button(
-        "Nextcloud Test"
+        "Verbindung prüfen"
     ):
 
         try:
 
-            r = requests.get(
+            r = session.get(
                 NEXTCLOUD_URL,
-                auth=(
-                    USERNAME,
-                    PASSWORD
-                ),
                 timeout=10
             )
 
             st.write(
-                "HTTP:",
+                "HTTP Status:",
                 r.status_code
             )
 
-            if r.status_code == 200:
+            if r.status_code in [
+                200,
+                404
+            ]:
+
                 st.success(
                     "Verbindung OK"
                 )
+
             else:
+
                 st.error(
-                    "Problem mit Zugang."
+                    "Zugang prüfen."
                 )
+
 
         except Exception as e:
             st.error(e)
